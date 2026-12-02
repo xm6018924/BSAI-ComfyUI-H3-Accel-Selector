@@ -348,7 +348,17 @@ class H3AccelLoRAPicker:
 
         status, reason = core.judge(base, lora)
 
-        if status == core.BAD:
+        # v14.425: a plain LoRA at strength_model=0 applies no patch at all (the
+        # multiplier is zero), so a trunk/build fingerprint mismatch cannot paint
+        # the model wrong. The hybrid b25-49 base fingerprints closer to one pure
+        # trunk than the other and can read as a mismatch against a ref2va-named
+        # placeholder; gating the strict abort on a non-zero strength also avoids
+        # reading and caching the zero-strength weights from disk. PDD head banks
+        # and Veda weights still go through their own strict delegation below.
+        _zero_strength_plain = (
+            lora.loader == "lora" and float(strength_model) == 0.0)
+
+        if status == core.BAD and not _zero_strength_plain:
             msg = (f"H3 acceleration LoRA mismatch: {reason}\n"
                    f"File: {lora.key}\n"
                    f"Base: {base.name or '(unnamed)'}  trunk={base.trunk}  build={base.build}\n"
@@ -367,6 +377,12 @@ class H3AccelLoRAPicker:
             raise ValueError(
                 f"{lora.key} is Veda sparse-attention weights, not a plain LoRA.\n"
                 "Load it with the BSAI-ComfyUI-VedaSparse nodes instead.")
+        elif _zero_strength_plain:
+            # Zero-strength plain LoRA: no patch to apply, pass the model through
+            # untouched and skip loading the placeholder weights.
+            out_model = model
+            extra = "zero strength: placeholder LoRA not applied, model passed through."
+            log.info("H3 Accel LoRA Picker: %s strength=0 -> applied no patch, model passed through.", lora.key)
         else:
             out_model = _apply_plain_lora(model, lora.path, strength_model)
             extra = ""
